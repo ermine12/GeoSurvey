@@ -26,10 +26,16 @@ internal class GoogleAssistedInput(private val context: Context): AssistedInput 
         }
         val request=LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY,1000)
             .setMinUpdateIntervalMillis(1000).setMinUpdateDistanceMeters(0f)
-            .setMaxUpdateAgeMillis(0).setMaxUpdateDelayMillis(0).setWaitForAccurateLocation(true).build()
-        client.requestLocationUpdates(request,callback,looper)
+            .setMaxUpdateAgeMillis(0).setMaxUpdateDelayMillis(0).setWaitForAccurateLocation(false).build()
+        val registration=client.requestLocationUpdates(request,callback,looper)
             .addOnFailureListener {failure()}
             .addOnSuccessListener {if(cancelled.get()) client.removeLocationUpdates(callback)}
-        return LocationSubscription {cancelled.set(true);client.removeLocationUpdates(callback)}
+        return LocationSubscription {
+            cancelled.set(true)
+            // Called on the acquisition looper, never the UI. Finish registration/removal
+            // before a stopped session can expose the other mode.
+            runCatching { com.google.android.gms.tasks.Tasks.await(registration) }
+            com.google.android.gms.tasks.Tasks.await(client.removeLocationUpdates(callback))
+        }
     }
 }

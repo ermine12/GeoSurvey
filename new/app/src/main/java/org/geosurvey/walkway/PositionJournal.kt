@@ -8,7 +8,7 @@ import org.json.JSONObject
 
 class PositionJournal(context: Context): SQLiteOpenHelper(context,"walkway-guidance.db",null,4) {
     init {setWriteAheadLoggingEnabled(true)}
-    override fun onConfigure(db: SQLiteDatabase) {db.execSQL("PRAGMA synchronous=FULL")}
+    override fun onConfigure(db: SQLiteDatabase) {db.execSQL("PRAGMA synchronous=NORMAL")}
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE visits(id INTEGER PRIMARY KEY, started_ms INTEGER NOT NULL, destination TEXT NOT NULL, ended_ms INTEGER, outcome TEXT NOT NULL, route_id TEXT NOT NULL DEFAULT 'covered-walkway', position_source TEXT NOT NULL DEFAULT 'GPS', purpose TEXT NOT NULL DEFAULT 'GUIDANCE')")
         db.execSQL("CREATE TABLE observations(id INTEGER PRIMARY KEY, visit_id INTEGER NOT NULL, receipt_ns INTEGER NOT NULL, fix_ns INTEGER NOT NULL, utc_ms INTEGER NOT NULL, provider TEXT, latitude REAL, longitude REAL, accuracy_m REAL, flags TEXT NOT NULL, original_parcel BLOB NOT NULL, requested_source TEXT, stream_id TEXT, detail_json TEXT)")
@@ -31,12 +31,12 @@ class PositionJournal(context: Context): SQLiteOpenHelper(context,"walkway-guida
         evidenceTables(db)
     }
     fun begin(toB: Boolean,routeId: String=PathCatalog.covered.id,source: PositionSource=PositionSource.GPS,navigating: Boolean=true): Long {
-        PathCatalog.get(routeId)
+        if(routeId!="campus") PathCatalog.get(routeId)
         val db=writableDatabase;db.beginTransaction()
         try {
             db.execSQL("UPDATE visits SET outcome='Interrupted' WHERE outcome='Active'")
             val id=db.insertOrThrow("visits",null,ContentValues().apply {
-                put("started_ms",System.currentTimeMillis());put("destination",if(toB) "B" else "A")
+                put("started_ms",System.currentTimeMillis());put("destination",if(routeId=="campus") "" else if(toB) "B" else "A")
                 put("outcome","Active");put("route_id",routeId);put("position_source",source.name)
                 put("purpose",if(navigating) "GUIDANCE" else "LOCATION")
             });db.setTransactionSuccessful();return id

@@ -46,25 +46,25 @@ fun exportEvidence(context: Context,output: OutputStream) {
                         }
                     }
                 }
-                for(asset in listOf("walkway-original.geojson","shortcut-original.geojson")) entry(asset) { line ->
+                for(asset in listOf("walkway-original.geojson","shortcut-original.geojson","campus.json","OSM-LICENSE.txt")) entry(asset) { line ->
                     context.assets.open(asset).bufferedReader().use {line(it.readText())}
                 }
                 entry("README.txt") { line -> line("""
-                    Walkway Guide evidence, schema 4 / policy 0.4.
+                    Walkway Guide evidence, schema 4 / policy 0.5.
                     Contains ALL visits saved in this installation, including location previews and interrupted visits.
                     observations.jsonl contains delivered original positions, including rejected, stale, duplicate and inactive-source callbacks.
                     original_parcel is Android Location parcel bytes in Base64 (Android-version dependent); coordinates and optional detail_json are also explicit.
                     Null means unavailable or non-finite in JSON. The original parcel preserves the delivered fields.
                     requested_source identifies GPS versus ASSISTED subscriptions; provider alone does not reveal what Google fused internally.
                     decisions links each observation to the selected original observation_id, or null. Selection never averages coordinates.
-                    events contains connection, provider, interruption and path-matching decisions. along_m is DERIVED progress, not corrected coordinates.
+                    events includes timestamped LANDMARK checkpoints and observed network changes. Historical visits may include path-matching decisions.
                     elapsed timestamps share the phone boot clock only; UTC times depend on the phone clock. Legacy observations have null provenance fields.
                     Reported accuracy is a phone estimate, not measured geographic error. A validated connection does not prove network assistance was used in a fix.
                     GeoJSON files are original imported paths; their geographical accuracy is unverified. These paths are not connected.
                     This file contains sensitive location history. Share only with people you choose.
                 """.trimIndent()+"\n") }
                 zip.putNextEntry(ZipEntry("manifest.json"))
-                zip.write(JSONObject().put("format","walkway-evidence-1").put("app_version","0.4").put("schema",4)
+                zip.write(JSONObject().put("format","walkway-evidence-1").put("app_version","0.5").put("schema",4)
                     .put("created_utc_ms",System.currentTimeMillis()).put("manufacturer",Build.MANUFACTURER).put("model",Build.MODEL)
                     .put("api",Build.VERSION.SDK_INT).put("build_fingerprint",Build.FINGERPRINT).put("entries",entries).toString(2).toByteArray(Charsets.UTF_8))
                 zip.closeEntry()

@@ -1,3 +1,13 @@
+# Campus live location · 0.5 test APK
+
+Choose Online (Google Fused) or Offline (Phone GPS) to start. Stop the active session before changing modes. Online keeps its Google subscription through weak or lost connectivity. The network chip describes wireless conditions. The translucent circle shows the phone’s reported radius. A hollow marker indicates an old or unavailable current position.
+
+Tap Mark at a checkpoint. After Stop, use Menu → Export walk evidence. LANDMARK events include the tap time, last displayed coordinates, measurement time, radius and freshness. The export contains private location history across visits.
+
+The local basemap comes from OpenStreetMap contributors under ODbL. The bundled campus.json contains roads, paths, buildings and names from the campus extract. Both original reviewed walkways are overlaid once. No turn instructions or road snapping are active. Schema 4 remains compatible with older visits.
+
+## Previous releases
+
 # Walkway Guide
 
 Separate native Android pilot requested on 4 December 2026. Project root: `GeoSurvey/new`.

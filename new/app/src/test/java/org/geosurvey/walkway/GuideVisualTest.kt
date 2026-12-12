@@ -31,24 +31,9 @@ class GuideVisualTest {
                 bitmap.recycle()
             }
         }
-        save("idle")
-        compose.runOnIdle {GuideStateStore.state.value=GuideState(running=true,navigating=false)}
-        save("locating")
-        compose.runOnIdle {
-            val route=Route.load(compose.activity)
-            val point=route.points[4].let {it.copy(lon=it.lon+.00002)}
-            val fix=NavFix(point,10_000_000_000,6.0)
-            val matcher=PathProgress()
-            matcher.update(route,fix.copy(ns=8_000_000_000),8_000_000_000)
-            matcher.update(route,fix.copy(ns=9_000_000_000),9_000_000_000)
-            val along=matcher.update(route,fix,fix.ns)
-            org.junit.Assert.assertNotNull(along)
-            GuideStateStore.state.value=GuideState(running=true,navigating=true,fix=fix,nowNs=fix.ns,
-                estimatedAlong=along,cue=guidance(route,fix,fix.ns,true))
-        }
-        save("guiding-synthetic")
-        compose.runOnIdle {GuideStateStore.state.value=GuideStateStore.state.value.copy(internetRequested=true,internetConnected=true,assistanceStatus="Internet connected · using Google-assisted position",source=PositionSource.ASSISTED)}
-        save("guiding-connected-synthetic")
+        save("campus-idle")
+        compose.runOnIdle {GuideStateStore.state.value=GuideState(running=true,status="Following you",network="Online · Connected",fix=NavFix(GeoPoint(9.4216,42.0333),1,5.0),nowNs=1)}
+        save("campus-online")
         compose.runOnIdle {GuideStateStore.state.value=GuideState()}
     }
 }

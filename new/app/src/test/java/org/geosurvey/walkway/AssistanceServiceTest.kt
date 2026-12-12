@@ -40,80 +40,47 @@ class AssistanceServiceTest {
     private fun location(radius: Float=5f)=Location("fused").apply {
         latitude=9.4216;longitude=42.0333;accuracy=radius;time=System.currentTimeMillis();elapsedRealtimeNanos=SystemClock.elapsedRealtimeNanos()
     }
-    @Test fun optInLossRecoveryOptOutAndLateCallbacksKeepGpsAndEvidence() {
-        val app=RuntimeEnvironment.getApplication();app.deleteDatabase("walkway-guidance.db");GuideStateStore.state.value=GuideState()
-        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION,Manifest.permission.POST_NOTIFICATIONS)
-        shadowOf(app.getSystemService(LocationManager::class.java)).setProviderEnabled(LocationManager.GPS_PROVIDER,true)
-        val controller=Robolectric.buildService(GuideService::class.java,Intent(app,GuideService::class.java).setAction("LOCATE")).create()
-        val service=controller.get();val input=FakeInput();var network: Pair<String?,Boolean> ="wifi" to true
-        service.assistedInput=input;service.networkSnapshot={network}
-        try {
-            controller.startCommand(0,1);drain(service);advance(service,1)
-            service.onLocationChanged(location().apply {provider="gps"})
-            advance(service,3)
-            assertTrue(input.deliveries.isEmpty());assertFalse(GuideStateStore.state.value.internetConnected)
-            service.onStartCommand(Intent(app,GuideService::class.java).setAction("ASSISTANCE").putExtra("enabled",true),0,2);drain(service)
-            assertEquals(1,input.deliveries.size);assertTrue(GuideStateStore.state.value.internetConnected)
-            input.deliveries[0](listOf(location(2f)))
-            assertEquals(PositionSource.ASSISTED,GuideStateStore.state.value.source)
-            network=null to false;advance(service,1)
-            assertEquals(1,input.cancellations);assertFalse(GuideStateStore.state.value.internetConnected)
-            assertEquals(PositionSource.GPS,GuideStateStore.state.value.source)
-            val before=GuideStateStore.state.value.saved
-            input.deliveries[0](listOf(location(1f)))
-            assertEquals(before+1,GuideStateStore.state.value.saved)
-            assertEquals(PositionSource.GPS,GuideStateStore.state.value.source)
-            network="cell" to true;advance(service,1);assertEquals(1,input.deliveries.size)
-            advance(service,16);assertEquals(2,input.deliveries.size)
-            input.failures[0]();drain(service) // Old registration failure cannot cancel a newer request.
-            assertEquals(1,input.cancellations)
-            service.onStartCommand(Intent(app,GuideService::class.java).setAction("ASSISTANCE").putExtra("enabled",false),0,3);drain(service)
-            assertEquals(2,input.cancellations);assertFalse(GuideStateStore.state.value.internetConnected)
-            advance(service,35);assertEquals(2,input.deliveries.size)
-            service.onLocationChanged(location().apply {provider="gps"})
-            assertTrue(GuideStateStore.state.value.running)
-            PositionJournal(app).use {j ->
-                j.readableDatabase.rawQuery("SELECT COUNT(*) FROM observations WHERE flags LIKE '%SOURCE_INACTIVE%' AND requested_source='ASSISTED'",null).use {it.moveToFirst();assertEquals(1,it.getInt(0))}
-                j.readableDatabase.rawQuery("SELECT COUNT(*) FROM decisions",null).use {it.moveToFirst();assertEquals(GuideStateStore.state.value.saved,it.getLong(0))}
-            }
-            service.onStartCommand(Intent(app,GuideService::class.java).setAction("STOP"),0,4);drain(service)
-        } finally {controller.destroy();drain(service);GuideStateStore.state.value=GuideState()}
+    @Test fun fusedRunsWithoutInternetAndNeverTimesOut() {
+        val app=RuntimeEnvironment.getApplication();GuideStateStore.state.value=GuideState()
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+        val controller=Robolectric.buildService(GuideService::class.java,Intent(app,GuideService::class.java).setAction("START").putExtra("online",true)).create()
+        val service=controller.get();val fake=FakeInput();service.assistedInput=fake
+        var chip="Online · Connected"
+        service.readNetworkStatus={chip}
+        controller.startCommand(0,1);drain(service)
+        assertEquals(chip,GuideStateStore.state.value.network)
+        chip="Weak internet · GPS active";advance(service,1)
+        assertEquals(chip,GuideStateStore.state.value.network)
+        chip="No internet · GPS active";advance(service,65)
+        assertEquals(chip,GuideStateStore.state.value.network)
+        assertEquals(1,fake.deliveries.size);assertEquals(0,fake.cancellations)
+        fake.deliveries.single()(listOf(location()));assertEquals(PositionSource.ASSISTED,GuideStateStore.state.value.source)
+        assertNotNull(GuideStateStore.state.value.fix)
+        service.onStartCommand(Intent(app,GuideService::class.java).setAction("MARK"),0,2);drain(service)
+        val writerField=GuideService::class.java.getDeclaredField("writer").apply {isAccessible=true}
+        (writerField.get(service) as java.util.concurrent.ExecutorService).submit {}.get(10,java.util.concurrent.TimeUnit.SECONDS)
+        drain(service)
+        assertEquals(1,GuideStateStore.state.value.marks)
+        PositionJournal(app).use {j->j.readableDatabase.rawQuery("SELECT detail_json FROM events WHERE type='LANDMARK' ORDER BY id DESC LIMIT 1",null).use {
+            assertTrue(it.moveToFirst());val detail=org.json.JSONObject(it.getString(0));assertEquals(9.4216,detail.getDouble("latitude"),0.0)
+            assertTrue(detail.has("tap_utc_ms"));assertEquals("ASSISTED",detail.getString("source"))
+        }}
+        advance(service,6);assertFalse(currentPosition(GuideStateStore.state.value.fix,GuideStateStore.state.value.nowNs))
+        assertEquals(0,fake.cancellations)
+        chip="Online · Connected";advance(service,1);assertEquals(1,fake.deliveries.size)
+        service.onStartCommand(Intent(app,GuideService::class.java).setAction("STOP"),0,2);drain(service)
+        assertEquals(1,fake.cancellations);controller.destroy();GuideStateStore.state.value=GuideState()
     }
-    @Test fun googleFailureAndTimeoutBackOffWithoutStoppingGps() {
-        val app=RuntimeEnvironment.getApplication();app.deleteDatabase("walkway-guidance.db");GuideStateStore.state.value=GuideState()
-        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION)
-        shadowOf(app.getSystemService(LocationManager::class.java)).setProviderEnabled(LocationManager.GPS_PROVIDER,true)
-        val controller=Robolectric.buildService(GuideService::class.java,Intent(app,GuideService::class.java).setAction("GUIDE").putExtra("source","ASSISTED")).create()
-        val service=controller.get();val input=FakeInput();service.assistedInput=input;service.networkSnapshot={"wifi" to true}
-        try {
-            controller.startCommand(0,1);drain(service)
-            val point=Route.load(app).points[4]
-            repeat(3) {advance(service,1);service.onLocationChanged(location().apply {provider="gps";latitude=point.lat;longitude=point.lon})}
-            assertEquals(1,input.deliveries.size);assertNotNull(GuideStateStore.state.value.estimatedAlong)
-            input.failures[0]();drain(service);assertTrue(GuideStateStore.state.value.running)
-            assertNotNull(GuideStateStore.state.value.estimatedAlong) // A Google failure must not reset already-confirmed GPS guidance.
-            service.onLocationChanged(location().apply {provider="gps"});assertEquals(4L,GuideStateStore.state.value.saved)
-            advance(service,29);assertEquals(1,input.deliveries.size)
-            advance(service,1);assertEquals(2,input.deliveries.size)
-            advance(service,16);assertEquals(2,input.cancellations);assertTrue(GuideStateStore.state.value.running)
-            advance(service,30);assertEquals(3,input.deliveries.size)
-            service.onStartCommand(Intent(app,GuideService::class.java).setAction("STOP"),0,2);drain(service)
-        } finally {controller.destroy();drain(service);GuideStateStore.state.value=GuideState()}
+    @Test fun offlineNeverRegistersGoogle() {
+        val app=RuntimeEnvironment.getApplication();GuideStateStore.state.value=GuideState()
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+        val ctl=Robolectric.buildService(GuideService::class.java,Intent(app,GuideService::class.java).setAction("START").putExtra("online",false)).create()
+        val service=ctl.get();val fake=FakeInput();service.assistedInput=fake
+        ctl.startCommand(0,1);drain(service)
+        assertTrue(fake.deliveries.isEmpty())
+        assertEquals(PositionSource.GPS,GuideStateStore.state.value.source)
+        assertEquals("Offline · Phone GPS",GuideStateStore.state.value.network)
+        service.onStartCommand(Intent(app,GuideService::class.java).setAction("STOP"),0,2);drain(service)
+        ctl.destroy();GuideStateStore.state.value=GuideState()
     }
-    @Test fun offlineWarningIsNotRepeatedAndIsRemovedWhenFinished() {
-        val app=RuntimeEnvironment.getApplication();app.deleteDatabase("walkway-guidance.db");GuideStateStore.state.value=GuideState()
-        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION,Manifest.permission.ACCESS_COARSE_LOCATION,Manifest.permission.POST_NOTIFICATIONS)
-        shadowOf(app.getSystemService(LocationManager::class.java)).setProviderEnabled(LocationManager.GPS_PROVIDER,true)
-        val controller=Robolectric.buildService(GuideService::class.java,Intent(app,GuideService::class.java).setAction("LOCATE").putExtra("source","ASSISTED")).create()
-        val service=controller.get();val input=FakeInput();service.assistedInput=input;service.networkSnapshot={null to false}
-        val notifications=shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
-        try {
-            controller.startCommand(0,1);drain(service);advance(service,3)
-            val warning=notifications.getNotification(2);assertNotNull(warning)
-            advance(service,35);assertSame(warning,notifications.getNotification(2));assertTrue(input.deliveries.isEmpty())
-            service.onStartCommand(Intent(app,GuideService::class.java).setAction("STOP"),0,2);drain(service)
-            assertNull(notifications.getNotification(2))
-        } finally {controller.destroy();drain(service);GuideStateStore.state.value=GuideState()}
-    }
-
 }
